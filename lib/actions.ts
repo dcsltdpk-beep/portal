@@ -73,6 +73,28 @@ export async function archiveEmail(form: FormData) {
   revalidatePath("/inbox");
 }
 
+/** Send or log an outbound omnichannel reply (WhatsApp, Facebook, Instagram) */
+export async function sendOmniReply(_: ActionState, form: FormData): Promise<ActionState> {
+  const s = await requireSession();
+  const leadId = String(form.get("lead_id") || "").trim();
+  const channel = String(form.get("channel") || "whatsapp").trim();
+  const content = String(form.get("content") || "").trim();
+  if (!content) return { error: "Write a message first." };
+  if (!leadId) return { error: "Lead ID required for omnichannel reply." };
+  try {
+    await assertLeadAccess(leadId, s.uid, s.role);
+    await write(
+      "select crm.log_message($1::uuid, $2, 'out', $3, $4, null)",
+      [leadId, channel, `user:${s.uid}`, content]
+    );
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/inbox");
+  return { ok: true };
+}
+
 export async function closeHandoff(form: FormData) {
   await requireSession();
   await write("update crm.handoffs set status = 'Closed', closed_at = now() where id = $1", [Number(form.get("id"))]);
