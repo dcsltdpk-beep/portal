@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireSession } from "@/lib/auth";
+import { requireSession, leadScope } from "@/lib/auth";
 import { q, q1 } from "@/lib/db";
 import { closeHandoff, reopenHandoff } from "@/lib/actions";
 import { ago } from "@/lib/format";
@@ -32,7 +32,8 @@ export default async function HandoffsPage({
 }: {
   searchParams: Promise<{ f?: string; q?: string }>;
 }) {
-  await requireSession();
+  const s = await requireSession();
+  const scope = leadScope(s, "l", 1);
   const { f = "open" } = await searchParams;
 
   const filterSql =
@@ -47,20 +48,22 @@ export default async function HandoffsPage({
   const [stats, rows] = await Promise.all([
     q1<HandoffStats>(`
       select
-        count(*) filter (where status <> 'Closed')::int as open_count,
-        count(*) filter (where status <> 'Closed' and priority = 'Urgent')::int as urgent_count,
-        count(*) filter (where status = 'Closed')::int as closed_count,
+        count(*) filter (where h.status <> 'Closed')::int as open_count,
+        count(*) filter (where h.status <> 'Closed' and h.priority = 'Urgent')::int as urgent_count,
+        count(*) filter (where h.status = 'Closed')::int as closed_count,
         count(*)::int as total_count
-      from crm.handoffs
-    `),
+      from crm.handoffs h
+      join crm.leads l on l.id = h.lead_id
+      where ${scope.sql}
+    `, scope.params),
     q<HandoffRow>(`
       select h.*, l.name as lead_name, l.company, l.email, l.phone
       from crm.handoffs h
       join crm.leads l on l.id = h.lead_id
-      where ${filterSql}
+      where ${filterSql} and ${scope.sql}
       order by (h.priority = 'Urgent' and h.status <> 'Closed') desc, h.created_at desc
       limit 200
-    `),
+    `, scope.params),
   ]);
 
   const openCount = stats?.open_count ?? 0;

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireSession } from "@/lib/auth";
+import { requireSession, leadScope } from "@/lib/auth";
 import { q, q1 } from "@/lib/db";
 import EmailComposer from "@/components/EmailComposer";
 import OmnichannelComposer from "@/components/OmnichannelComposer";
@@ -106,7 +106,8 @@ export default async function InboxPage({
 }: {
   searchParams: Promise<{ f?: string; channel?: string; open?: string }>;
 }) {
-  await requireSession();
+  const s = await requireSession();
+  const scope = leadScope(s, "l", 1);
   const { f = "waiting", channel = "all", open } = await searchParams;
 
   // 1. Fetch raw inbound emails
@@ -132,9 +133,9 @@ export default async function InboxPage({
       l.pipeline as lead_pipeline
     from crm.emails e
     left join crm.leads l on l.id = e.lead_id
-    where e.direction = 'in'
+    where e.direction = 'in' and ${scope.sql}
     order by e.created_at desc limit 150
-  `);
+  `, scope.params);
 
   // 2. Fetch raw inbound activities for WhatsApp, Facebook, Instagram
   const activitiesPromise = q<RawActivity>(`
@@ -187,8 +188,9 @@ export default async function InboxPage({
     where a.type = 'message'
       and a.direction = 'in'
       and a.channel in ('whatsapp', 'facebook', 'instagram')
+      and ${scope.sql}
     order by a.created_at desc limit 150
-  `);
+  `, scope.params);
 
   const [rawEmails, rawActivities] = await Promise.all([emailsPromise, activitiesPromise]);
 
