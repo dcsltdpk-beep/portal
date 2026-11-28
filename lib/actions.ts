@@ -80,7 +80,7 @@ export async function sendOmniReply(_: ActionState, form: FormData): Promise<Act
   const channel = String(form.get("channel") || "whatsapp").trim();
   const content = String(form.get("content") || "").trim();
   if (!content) return { error: "Write a message first." };
-  if (!leadId) return { error: "Lead ID required for omnichannel reply." };
+  if (!leadId || !/^[0-9a-f-]{36}$/i.test(leadId)) return { error: "Valid Lead ID is required for omnichannel reply." };
   try {
     await assertLeadAccess(leadId, s.uid, s.role);
     await write(

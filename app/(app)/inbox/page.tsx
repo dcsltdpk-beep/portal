@@ -298,11 +298,11 @@ export default async function InboxPage({
       // Fetch full email thread if available
       const relatedEmails = await q<Email>(
         `select * from crm.emails 
-         where (gmail_thread_id is not null and gmail_thread_id = $1)
-            or (lead_id is not null and lead_id = $2)
-            or id = $3
+         where id = $1
+            or (gmail_thread_id is not null and gmail_thread_id = $2)
+            or ($3::uuid is not null and lead_id = $3::uuid)
          order by created_at asc limit 20`,
-        [selected.gmailThreadId || "none", selected.leadId || "00000000-0000-0000-0000-000000000000", selected.rawId]
+        [selected.rawId, selected.gmailThreadId || "none", selected.leadId || null]
       );
       if (relatedEmails.length > 0) {
         conversationItems = relatedEmails.map((e) => ({
@@ -337,12 +337,14 @@ export default async function InboxPage({
       }
     } else {
       // Activity chat history (WhatsApp, FB, IG)
-      const relatedActs = await q<Activity>(
-        `select * from crm.activities 
-         where lead_id = $1 and channel = $2 and type = 'message'
-         order by created_at asc limit 50`,
-        [selected.leadId || "00000000-0000-0000-0000-000000000000", selected.channel]
-      );
+      const relatedActs = selected.leadId
+        ? await q<Activity>(
+            `select * from crm.activities 
+             where lead_id = $1::uuid and channel = $2 and type = 'message'
+             order by created_at asc limit 50`,
+            [selected.leadId, selected.channel]
+          )
+        : [];
       if (relatedActs.length > 0) {
         conversationItems = relatedActs.map((a) => ({
           id: a.id,
