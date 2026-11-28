@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireSession, canManageSettings } from "@/lib/auth";
 import { n8n } from "@/lib/n8n";
 import { q1, write } from "@/lib/db";
+import { checkRateLimit, isValidEmail, isValidUUID, sanitizeText } from "@/lib/security";
 
 export type ActionState = { ok?: boolean; error?: string } | undefined;
 
@@ -49,15 +50,25 @@ export async function moveStage(leadId: string, stage: string) {
 /** Send or reply by email through n8n (Gmail) */
 export async function sendEmail(_: ActionState, form: FormData): Promise<ActionState> {
   const s = await requireSession();
+
+  // Rate Limiting Protection: Max 20 emails per minute per user
+  const rl = checkRateLimit(`email:${s.uid}`, 20, 60);
+  if (!rl.allowed) return { error: `Rate limit exceeded. Please wait ${rl.retryAfterSeconds}s before sending another email.` };
+
   const leadId = String(form.get("lead_id") || "");
   const to = String(form.get("to") || "").trim();
-  const subject = String(form.get("subject") || "").trim();
-  const body = String(form.get("body") || "").trim();
+  const subject = sanitizeText(String(form.get("subject") || ""), 200);
+  const body = sanitizeText(String(form.get("body") || ""), 10000);
   const replyTo = String(form.get("reply_to_message_id") || "");
+
   if (!body) return { error: "Write a message first." };
-  if (!replyTo && (!to || !subject)) return { error: "To and subject are required." };
+  if (!replyTo) {
+    if (!to || !subject) return { error: "To and subject are required." };
+    if (!isValidEmail(to)) return { error: "Please enter a valid email address." };
+  }
+
   try {
-    if (leadId) await assertLeadAccess(leadId, s.uid, s.role);
+    if (leadId && isValidUUID(leadId)) await assertLeadAccess(leadId, s.uid, s.role);
     await n8n("dcs/send-email", { lead_id: leadId, to, subject, body, reply_to_message_id: replyTo, user_id: s.uid });
   } catch (e) {
     return { error: (e as Error).message };
@@ -76,11 +87,18 @@ export async function archiveEmail(form: FormData) {
 /** Send or log an outbound omnichannel reply (WhatsApp, Facebook, Instagram) */
 export async function sendOmniReply(_: ActionState, form: FormData): Promise<ActionState> {
   const s = await requireSession();
+
+  // Rate Limiting Protection: Max 30 omnichannel messages per minute per user
+  const rl = checkRateLimit(`omni:${s.uid}`, 30, 60);
+  if (!rl.allowed) return { error: `Rate limit exceeded. Please wait ${rl.retryAfterSeconds}s before sending again.` };
+
   const leadId = String(form.get("lead_id") || "").trim();
   const channel = String(form.get("channel") || "whatsapp").trim();
-  const content = String(form.get("content") || "").trim();
+  const content = sanitizeText(String(form.get("content") || ""), 10000);
+
   if (!content) return { error: "Write a message first." };
-  if (!leadId || !/^[0-9a-f-]{36}$/i.test(leadId)) return { error: "Valid Lead ID is required for omnichannel reply." };
+  if (!leadId || !isValidUUID(leadId)) return { error: "Valid Lead ID is required for omnichannel reply." };
+
   try {
     await assertLeadAccess(leadId, s.uid, s.role);
     await write(
